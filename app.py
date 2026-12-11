@@ -8,7 +8,7 @@ from urllib.parse import urlparse, parse_qs
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE)
-import coletar, gist_sync
+import coletar, gist_sync, extras
 
 PORT = 8765
 RAPIDO_S, COMPLETO_S = 120, 15 * 60
@@ -77,6 +77,93 @@ def ocultar_video(vid):
         gist_sync._req(GIST_ID, token(), json.dumps({"files": {"ocultos.txt": {"content": txt}}}).encode(), "PATCH")
     return None
 
+CONC_FILE = os.path.join(BASE, "concorrentes.txt")
+DOBRA = {"rodando": None, "erro": None}
+
+def sync_conc():
+    """concorrentes.txt: gist é a fonte; se o gist não tem, sobe o local."""
+    try:
+        with CANAIS_LOCK:
+            txt = gist_arquivo("concorrentes.txt")
+            local = open(CONC_FILE, encoding="utf-8").read() if os.path.exists(CONC_FILE) else ""
+            if txt is None:
+                if local: gist_sync._req(GIST_ID, token(), json.dumps({"files": {"concorrentes.txt": {"content": local}}}).encode(), "PATCH")
+            elif txt != local: open(CONC_FILE, "w", encoding="utf-8").write(txt)
+    except Exception:
+        pass
+
+def salvar_conc(txt):
+    open(CONC_FILE, "w", encoding="utf-8").write(txt)
+    gist_sync._req(GIST_ID, token(), json.dumps({"files": {"concorrentes.txt": {"content": txt or "# concorrentes\n"}}}).encode(), "PATCH")
+
+def editar_conc(para, add=None, remove=None):
+    if not para or not para.startswith("UC"): return "Canal inválido."
+    with CANAIS_LOCK:
+        try: txt = gist_arquivo("concorrentes.txt")
+        except Exception: txt = None
+        if txt is None: txt = open(CONC_FILE, encoding="utf-8").read() if os.path.exists(CONC_FILE) else ""
+        linhas = [l for l in txt.splitlines() if l.strip()]
+        if add:
+            ent = coletar.normalizar(add)
+            if not ent: return "Não reconheci o canal. Cole o link, o @handle ou o ID (UC...)."
+            uc = coletar.resolver(ent)
+            if not uc: return "Não achei esse canal no YouTube."
+            if uc == para: return "Esse é o próprio canal."
+            for l in linhas:
+                c = l.split("#")[0].split()
+                if len(c) >= 2 and c[0] == para and coletar.normalizar(c[1]) == uc: return "Esse concorrente já está na lista."
+            linhas.append(f"{para}  {uc}  # {ent}")
+        if remove:
+            linhas = [l for l in linhas if not (l.split("#")[0].split()[:1] == [para] and remove in l.split("#")[0])]
+        salvar_conc("\n".join(linhas) + "\n")
+    return None
+
+def enviar_extras():
+    try:
+        if os.path.exists(extras.EXTRAS): gist_sync.enviar(GIST_ID, token(), {"extras.json": extras.EXTRAS})
+    except Exception:
+        _TOKEN.pop("t", None)
+
+def cuidar_extras(payload):
+    """Raio-X do Oráculo -> extras; semeia concorrentes de canais sem nenhum."""
+    try:
+        mudou = extras.atualizar_raiox()
+        rx = extras.ler().get("raiox", {})
+        ids = [c["id"] for c in (payload or {}).get("canais", [])]
+        novo = extras.semear_concorrentes(CONC_FILE, ids, rx)
+        if novo:
+            with CANAIS_LOCK: salvar_conc(novo)
+        if mudou: enviar_extras()
+        return bool(novo)
+    except Exception:
+        return False
+
+def gerar_dobra(cid):
+    p = STATE["payload"] or {}
+    c = next((x for x in p.get("canais", []) if x["id"] == cid), None)
+    if not c: return "Canal não encontrado."
+    DOBRA["rodando"] = cid; DOBRA["erro"] = None
+    try:
+        extras.gerar_dobra(c, extras.concs_de(p, cid), extras.ler().get("raiox", {}).get(cid))
+        enviar_extras()
+    except Exception as ex:
+        DOBRA["erro"] = f"{c.get('nome')}: {ex}"
+        return DOBRA["erro"]
+    finally:
+        DOBRA["rodando"] = None
+    return None
+
+def loop_dobras():
+    """Dobra de nichos automática: 1 canal por vez, refaz cada canal 1x por dia."""
+    time.sleep(90)
+    while True:
+        try:
+            for c in extras.dobras_vencidas(STATE["payload"])[:1]:
+                gerar_dobra(c["id"])
+        except Exception:
+            pass
+        time.sleep(600)
+
 def enviar_celular(antes):
     try:
         gist_sync.enviar(GIST_ID, token(), {"dados_pc.json": coletar.JSON_FILE})
@@ -88,12 +175,18 @@ def enviar_celular(antes):
         _TOKEN.pop("t", None)
 
 def coletar_agora(modo, sync=True):
-    if sync: sync_canais(); sync_ocultos()
+    if sync: sync_canais(); sync_ocultos(); sync_conc()
+    conc_antes = open(CONC_FILE, encoding="utf-8").read() if os.path.exists(CONC_FILE) else ""
     STATE["coletando"] = True
     try:
         antes = open(coletar.CANAIS_FILE, encoding="utf-8").read()
         STATE["payload"] = coletar.run(modo); STATE["erro"] = None
         threading.Thread(target=enviar_celular, args=(antes,), daemon=True).start()
+        conc_dep = open(CONC_FILE, encoding="utf-8").read() if os.path.exists(CONC_FILE) else ""
+        if conc_dep != conc_antes:  # coletor resolveu @handles
+            threading.Thread(target=lambda: salvar_conc(conc_dep), daemon=True).start()
+        if modo == "completo" and cuidar_extras(STATE["payload"]):
+            STATE["payload"] = coletar.run("completo")
     except Exception:
         STATE["erro"] = traceback.format_exc(limit=2)
     finally:
@@ -162,6 +255,25 @@ class H(SimpleHTTPRequestHandler):
             self._json({"ok": True})
             threading.Thread(target=lambda: (time.sleep(0.3), os._exit(0)), daemon=True).start()
             return
+        if u.path == "/api/extras":
+            ex = extras.ler(); ex["dobra_status"] = DOBRA
+            return self._json(ex)
+        if u.path in ("/api/conc/add", "/api/conc/remove"):
+            para = q.get("para", [None])[0]
+            try:
+                err = editar_conc(para, add=q.get("c", [None])[0]) if u.path.endswith("add") \
+                    else editar_conc(para, remove=q.get("id", [None])[0])
+            except Exception as ex:
+                err = f"Falha: {ex}"
+            if err: return self._json({"erro_msg": err}, 400)
+            p = coletar_agora("completo", sync=False)
+            return self._json({"dados": p, "coletando": False, "erro": STATE["erro"]})
+        if u.path == "/api/dobras/gerar":
+            if DOBRA["rodando"]: return self._json({"erro_msg": "Já estou gerando uma dobra, espere ~1 min."}, 409)
+            err = gerar_dobra(q.get("id", [None])[0])
+            if err: return self._json({"erro_msg": err}, 400)
+            ex = extras.ler(); ex["dobra_status"] = DOBRA
+            return self._json(ex)
         if u.path == "/api/ping":
             return self._json({"ok": True})
         return super().do_GET()
@@ -173,4 +285,5 @@ if __name__ == "__main__":
     except OSError:
         sys.exit(0)  # já está rodando
     threading.Thread(target=loop, daemon=True).start()
+    threading.Thread(target=loop_dobras, daemon=True).start()
     srv.serve_forever()

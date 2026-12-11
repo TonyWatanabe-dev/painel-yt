@@ -32,12 +32,16 @@ def pagina(cid):
     h = get(f"https://www.youtube.com/channel/{cid}?hl=en&gl=US")
     f = lambda p: (re.search(p, h) or [None, None])[1]
     subs_txt = f(r'"content":"([\d.,KMB]+ subscribers?)"')
+    if not subs_txt:  # formato novo (dez/2026): "2.42 thousand subscribers, 16 videos"
+        m = re.search(r'"accessibilityLabel":"([\d.,]+)\s*(thousand|million|billion)?\s*subscribers?', h)
+        if m: subs_txt = m.group(1) + {"thousand": "K", "million": "M", "billion": "B"}.get(m.group(2), "") + " subscribers"
+    vids_txt = f(r'"content":"([\d.,K]+) videos?"') or f(r'subscribers?, ([\d.,]+) videos?"') or f(r'"accessibilityLabel":"([\d.,]+) videos?"')
     return {"nome": html.unescape(f(r'<meta property="og:title" content="([^"]*)') or cid),
             "handle": f(r'"canonicalBaseUrl":"(/@[^"]+)"'),
             "avatar": f(r'<meta property="og:image" content="([^"]*)'),
             "descricao": html.unescape(f(r'<meta property="og:description" content="([^"]*)') or ""),
             "inscritos": num(subs_txt), "inscritos_txt": subs_txt,
-            "videos_count": num(f(r'"content":"([\d.,K]+) videos?"'))}
+            "videos_count": num(vids_txt)}
 
 def rss(cid):
     ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
@@ -122,6 +126,57 @@ def coletar_canal(cid, hist_videos, completo, pool, ocultos=frozenset()):
     c["likes_total"] = sum(v.get("likes") or 0 for v in c["videos"])
     c["n_videos"] = len(c["videos"])
     c["n_shorts"] = sum(1 for v in c["videos"] if v.get("short"))
+    return c
+
+BRT = timezone(timedelta(hours=-3))
+
+def dia_brt(iso_ou_dt):
+    dt = datetime.fromisoformat(iso_ou_dt) if isinstance(iso_ou_dt, str) else iso_ou_dt
+    return dt.astimezone(BRT).strftime("%Y-%m-%d")
+
+def atualizar_diario(hist, snaps):
+    """hist['diario'][AAAA-MM-DD][canal] = último valor do dia (Brasília) de views/inscritos/videos."""
+    d = hist.setdefault("diario", {})
+    for s in snaps:
+        dia = dia_brt(s["t"])
+        for cid, v in (s.get("canais") or {}).items():
+            d.setdefault(dia, {})[cid] = {k: v.get(k) for k in ("views", "inscritos", "videos")}
+    for k in sorted(d)[:-400]: del d[k]
+
+# ---------- concorrentes ----------
+CONC_MIN = 50 * 60  # coleta dos concorrentes no máximo a cada ~50 min
+
+def arquivo_conc():
+    return os.path.join(DATA, "concorrentes.txt")
+
+def ler_concorrentes():
+    """Linhas 'UCmeu  UCconc|@handle|link  # nome' -> [(meu, UCconc)]. Resolve @handles e regrava."""
+    path = arquivo_conc()
+    if not os.path.exists(path): return []
+    out, novas, mudou = [], [], False
+    for l in open(path, encoding="utf-8").read().splitlines():
+        corpo = l.split("#")[0].split()
+        if len(corpo) < 2: novas.append(l); continue
+        meu, ent = normalizar(corpo[0]), normalizar(corpo[1])
+        if not meu or not ent: novas.append(l); continue
+        if not ent.startswith("UC"):
+            try: uc = resolver(ent)
+            except Exception: uc = None
+            if not uc: novas.append(l); continue
+            l = f"{meu}  {uc}  # {l.split('#', 1)[1].strip() if '#' in l else ent}"; ent = uc; mudou = True
+        if (meu, ent) in out or ent == meu: mudou = True; continue
+        out.append((meu, ent)); novas.append(l)
+    if mudou: open(path, "w", encoding="utf-8").write("\n".join(novas) + "\n")
+    return out
+
+def coletar_conc(cid):
+    c = {"id": cid, "erro": None}
+    try: c.update(pagina(cid))
+    except Exception as ex: c["erro"] = f"pagina: {ex}"
+    try: r = rss(cid)
+    except Exception as ex: r = {}; c["erro"] = f"rss: {ex}"
+    c.pop("descricao", None)
+    c["videos"] = sorted(r.values(), key=lambda v: v.get("publicado") or "", reverse=True)
     return c
 
 def afinar(serie, now, chave=lambda x: x[0]):
@@ -213,14 +268,49 @@ def run(modo="completo"):
                                   "views": c["views_total"], "videos": c["n_videos"], "likes": c["likes_total"]} for c in canais}})
         hist["snapshots"] = afinar(hist["snapshots"], now, chave=lambda s: s["t"])
         if completo: hist["ultimo_completo"] = agora
+        # views/inscritos por dia (Brasília); 1ª vez reconstrói a partir dos snapshots antigos
+        atualizar_diario(hist, hist["snapshots"] if "diario" not in hist else hist["snapshots"][-1:])
+        # concorrentes (página + RSS), no máximo a cada ~50 min
+        pares = ler_concorrentes()
+        cc = hist.setdefault("conc", {})
+        alvo = sorted({b for _, b in pares})
+        ult = hist.get("ultimo_conc")
+        velho = not ult or (now - datetime.fromisoformat(ult)).total_seconds() >= CONC_MIN
+        faltando = [i for i in alvo if i not in cc]
+        fazer = alvo if (completo and velho) else faltando
+        if fazer:
+            with ThreadPoolExecutor(12) as pool:
+                for c in pool.map(coletar_conc, fazer):
+                    old = cc.get(c["id"], {})
+                    if c.get("erro") and old.get("ultimo"): continue  # mantém o último bom
+                    ins = old.get("ins", {})
+                    if c.get("inscritos") is not None: ins[dia_brt(now)] = c["inscritos"]
+                    for k in sorted(ins)[:-120]: del ins[k]
+                    vv = old.get("vviews", {})  # views por vídeo por dia (para views/dia dos concorrentes)
+                    for v in c["videos"]:
+                        if v.get("views") is not None: vv.setdefault(v["id"], {})[dia_brt(now)] = v["views"]
+                    ids_rss = {v["id"] for v in c["videos"]}
+                    vv = {k: dict(sorted(x.items())[-15:]) for k, x in vv.items() if k in ids_rss}
+                    cc[c["id"]] = {"ultimo": c, "ins": ins, "vviews": vv, "t": agora}
+            if completo and velho: hist["ultimo_conc"] = agora
+        for k in list(cc):
+            if k not in alvo: del cc[k]
         tmp = HIST_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: json.dump(hist, f, ensure_ascii=False)
         os.replace(tmp, HIST_FILE)
         for c in canais:
             for v in c["videos"]:
                 v["serie"] = hist["videos"].get(v["id"], {}).get("serie", [])[-60:]
+        dias = sorted(hist.get("diario", {}))[-120:]
+        conc = []
+        for b in sorted({b for _, b in pares}):
+            x = cc.get(b)
+            if not x: continue
+            conc.append({**x["ultimo"], "para": [a for a, bb in pares if bb == b], "ins_dia": x.get("ins", {}),
+                         "vviews": x.get("vviews", {}), "coletado": x.get("t")})
         payload = {"atualizado": agora, "ultimo_completo": hist.get("ultimo_completo"), "modo": modo,
-                   "canais": canais, "snapshots": hist["snapshots"]}
+                   "canais": canais, "snapshots": hist["snapshots"],
+                   "diario": {d: hist["diario"][d] for d in dias}, "concorrentes": conc}
         tmp = OUT_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("window.PAINEL = " + json.dumps(payload, ensure_ascii=False) + ";\n")

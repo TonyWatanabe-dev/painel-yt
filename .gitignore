@@ -12,3 +12,7 @@ data/
 SPEC_PAINEL.md
 .gist_token
 ocultos.txt
+concorrentes.txt
+extras.json
+extras_estado.json
+*.bak-*
