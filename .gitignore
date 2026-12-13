@@ -16,3 +16,5 @@ concorrentes.txt
 extras.json
 extras_estado.json
 *.bak-*
+*.ok
+corrompidos/

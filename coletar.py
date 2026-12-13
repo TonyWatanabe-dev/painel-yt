@@ -234,11 +234,48 @@ def ler_canais():
         open(path, "w", encoding="utf-8").write("\n".join(novas) + "\n")
     return ids
 
+def gravar(path, txt, backup=False):
+    """Escrita à prova de desligamento: grava .tmp com fsync e troca; guarda cópia .ok do último bom."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(txt); f.flush(); os.fsync(f.fileno())
+    if backup and os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8") as f: json.load(f)
+            os.replace(path, path + ".ok")
+        except Exception:
+            pass
+    os.replace(tmp, path)
+
+def carregar_hist():
+    """historico.json; se corrompido (ex.: PC desligou no meio da gravação) usa a cópia .ok, depois o gist."""
+    for p in (HIST_FILE, HIST_FILE + ".ok"):
+        try:
+            with open(p, encoding="utf-8") as f: h = json.load(f)
+            if isinstance(h, dict) and "snapshots" in h: return h
+        except Exception:
+            pass
+    gid = os.environ.get("GIST_ID") or "9f6dfcef3d75c567a8cd6bf7a32c6538"
+    try:
+        import gist_sync
+        tok = os.environ.get("GIST_TOKEN")
+        tp = os.path.join(BASE, ".gist_token")
+        if not tok and os.path.exists(tp): tok = open(tp, encoding="utf-8").read().strip()
+        g = gist_sync._req(gid, tok)
+        f = g["files"].get("historico.json")
+        if f:
+            txt = f["content"] if not f.get("truncated") else get(f["raw_url"])
+            h = json.loads(txt)
+            if isinstance(h, dict) and "snapshots" in h: return h
+    except Exception:
+        pass
+    return {"snapshots": [], "videos": {}}
+
 def run(modo="completo"):
     completo = modo == "completo"
     with LOCK:
         ids = ler_canais()
-        hist = json.load(open(HIST_FILE, encoding="utf-8")) if os.path.exists(HIST_FILE) else {"snapshots": [], "videos": {}}
+        hist = carregar_hist()
         # canal novo sem lista ainda -> força completo
         conhecidos = {hv.get("canal") for hv in hist["videos"].values()}
         if not completo and any(i not in conhecidos for i in ids) and not hist.get("ultimo_completo"):
@@ -295,9 +332,7 @@ def run(modo="completo"):
             if completo and velho: hist["ultimo_conc"] = agora
         for k in list(cc):
             if k not in alvo: del cc[k]
-        tmp = HIST_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f: json.dump(hist, f, ensure_ascii=False)
-        os.replace(tmp, HIST_FILE)
+        gravar(HIST_FILE, json.dumps(hist, ensure_ascii=False), backup=True)
         for c in canais:
             for v in c["videos"]:
                 v["serie"] = hist["videos"].get(v["id"], {}).get("serie", [])[-60:]
@@ -311,13 +346,8 @@ def run(modo="completo"):
         payload = {"atualizado": agora, "ultimo_completo": hist.get("ultimo_completo"), "modo": modo,
                    "canais": canais, "snapshots": hist["snapshots"],
                    "diario": {d: hist["diario"][d] for d in dias}, "concorrentes": conc}
-        tmp = OUT_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write("window.PAINEL = " + json.dumps(payload, ensure_ascii=False) + ";\n")
-        os.replace(tmp, OUT_FILE)
-        with open(JSON_FILE + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
-        os.replace(JSON_FILE + ".tmp", JSON_FILE)
+        gravar(OUT_FILE, "window.PAINEL = " + json.dumps(payload, ensure_ascii=False) + ";\n")
+        gravar(JSON_FILE, json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
         return payload
 
 if __name__ == "__main__":

@@ -18,7 +18,8 @@ def _load(p, padrao):
 
 def _save(p, obj):
     tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False); f.flush(); os.fsync(f.fileno())
     os.replace(tmp, p)
 
 def agora(): return datetime.now(timezone.utc).isoformat(timespec="seconds")
