@@ -293,7 +293,7 @@ function cstats(c){
     c:c,nome:c.nome||c.id,nv:nv,nvLoaded:vs.length,vt:vt,lt:lt,ins:isn(c.inscritos)?c.inscritos:null,
     media:vs.length&&vt!=null?vt/vs.length:null,
     med:medianOf(views),med10:medianOf(last10),
-    likepct:(vt>0&&lt!=null)?lt/vt*100:null,
+    likepct:(vt>0&&lt!=null)?lt/vt*100:null,com:isn(c.comentarios_total)?c.comentarios_total:(vs.some(function(v){return isn(v.comentarios);})?vs.reduce(function(a,v){return a+(v.comentarios||0);},0):null),
     v24:delta(c.id,'views',DAY),
     last:lastUpload(c),nS:nS,nL:nL
   };
@@ -410,60 +410,6 @@ function allVideos(){var out=[];canais().forEach(function(c){(c.videos||[]).forE
 function vlink(v){return '<a href="https://youtu.be/'+esc(v.id)+'" target="_blank" rel="noopener">'+esc(v.titulo||v.id)+'</a>';}
 function chip(c){return '<span class="cc"><i class="dot" style="background:'+colorOf(c)+'"></i>'+esc(c.nome)+'</span>';}
 
-/* ---------- Visão geral ---------- */
-function viewGeral(){
-  var cs=canais(),st=cs.map(cstats),h='';
-  var insT=0,anyIns=false,viewsT=0,vidsT=0,likesT=0,hidden=0;
-  st.forEach(function(s){if(s.ins!=null){insT+=s.ins;anyIns=true;}else hidden++;viewsT+=s.vt||0;vidsT+=s.nv||0;likesT+=s.lt||0;});
-  h+='<div class="kpis">'+
-    kpi('Inscritos totais',anyIns?fmt(insT):'—',hidden?hidden+' canal(is) com inscritos ocultos':'',null,fmtFull(insT))+
-    kpi('Views totais',fmt(viewsT),'',null,fmtFull(viewsT))+
-    kpi('Vídeos',fmt(vidsT),cs.length+' canais',null,fmtFull(vidsT))+
-    kpi('Likes totais',fmt(likesT),viewsT>0?fmtPct(likesT/viewsT*100)+' das views':'',null,fmtFull(likesT))+
-    kpiDelta('Δ inscritos 24h',delta(null,'inscritos',DAY))+kpiDelta('Δ inscritos 7d',delta(null,'inscritos',7*DAY))+
-    kpiDelta('Δ views 24h',delta(null,'views',DAY))+kpiDelta('Δ views 7d',delta(null,'views',7*DAY))+
-  '</div>';
-  h+=secNavGeral();
-
-  var G={nome:function(r){return r.nome.toLowerCase();},inscritos:function(r){return r.ins;},views:function(r){return r.vt;},videos:function(r){return r.nv;},media:function(r){return r.media;},mediana:function(r){return r.med10;},likepct:function(r){return r.likepct;},v24:function(r){return r.v24;},last:function(r){return r.last;}};
-  var rows=sortRows(st,state.sortRank,G);
-  var RS=[['views','Views'],['inscritos','Inscritos'],['v24','Views 24h'],['videos','Vídeos'],['media','Média/vídeo'],['mediana','Mediana (últ. 10)'],['likepct','Likes/views'],['last','Último upload'],['nome','Nome']];
-  var sel='<select class="rsort" aria-label="Ordenar ranking">'+RS.map(function(o){return '<option value="'+o[0]+'"'+(state.sortRank.k===o[0]?' selected':'')+'>Ordenar: '+o[1]+'</option>';}).join('')+'</select>';
-  h+='<div class="card" id="sec-rank"><h2>🏆 Ranking dos canais <span class="mut desk">clique no cabeçalho para ordenar</span><span class="sp"></span>'+sel+'</h2><div class="tw"><table class="stk"><thead><tr>'+
-    th('r','nome','Canal','t')+th('r','inscritos','Inscritos')+th('r','views','Views')+th('r','videos','Vídeos')+th('r','media','Média views/vídeo')+th('r','mediana','Mediana (últ. 10)')+th('r','likepct','Likes/views')+th('r','v24','Views 24h')+th('r','last','Último upload')+'<th>Views (hist.)</th></tr></thead><tbody>';
-  rows.forEach(function(r,ri){
-    var c=r.c,sp=spark(series(c.id,'views').map(function(p){return p[1];}),80,24,colorOf(c));
-    h+='<tr><td><a class="nm" href="#'+esc(c.id)+'"><span class="rk'+(ri<3?' g'+(ri+1):'')+'">'+(ri+1)+'</span>'+avatar(c)+'<span>'+esc(r.nome)+(c.erro?' <span class="badge" title="'+esc(c.erro)+'">erro</span>':'')+'</span></a></td>'+
-      '<td title="'+esc(r.ins==null?'inscritos ocultos':fmtFull(r.ins))+'">'+fmt(r.ins)+'</td><td title="'+fmtFull(r.vt)+'">'+fmt(r.vt)+'</td><td>'+fmtFull(r.nv)+'</td><td>'+fmt(r.media)+'</td><td>'+fmt(r.med10)+'</td><td>'+fmtPct(r.likepct)+'</td>'+
-      '<td class="'+dcls(r.v24)+'" title="'+(r.v24==null?'coletando histórico':'')+'">'+(r.v24==null?'—':fmtDelta(r.v24))+'</td><td>'+daysAgoTxt(r.last)+'</td><td>'+sp+'</td></tr>';
-  });
-  if(!rows.length)h+='<tr><td colspan="10" class="t mut">Nenhum canal.</td></tr>';
-  h+='</tbody></table></div></div>';
-
-  h+=geralSaude();
-  h+=geralDiario();
-  var sers=cs.map(function(c,i){return {name:c.nome,color:PALETTE[i%PALETTE.length],pts:series(c.id,state.metric)};});
-  h+=chartCard('📈 Evolução por canal','chG',sers,true);
-  post.push(function(){lineChart(document.getElementById('chG'),sers);document.getElementById('chGn').textContent=histNote();});
-
-  var tot=st.reduce(function(a,s){return a+(s.vt||0);},0);
-  h+='<div class="card"><h2>🥧 Participação nas views totais</h2>';
-  if(tot>0){
-    h+='<div class="pbar">'+st.filter(function(s){return s.vt>0;}).map(function(s){var p=s.vt/tot*100;return '<div style="width:'+p+'%;background:'+colorOf(s.c)+'" title="'+esc(s.nome)+': '+fmtPct(p)+'"></div>';}).join('')+'</div>'+
-      '<div class="leg">'+st.map(function(s){return '<span><i class="dot" style="background:'+colorOf(s.c)+'"></i>'+esc(s.nome)+' <b style="color:var(--tx)">'+fmtPct(tot?(s.vt||0)/tot*100:null)+'</b></span>';}).join('')+'</div>';
-  }else h+='<div class="empty">Sem views para distribuir.</div>';
-  h+='</div>';
-
-  var av=allVideos(),top=av.filter(function(x){return isn(x.v.views);}).sort(function(a,b){return b.v.views-a.v.views;}).slice(0,10);
-  var hot=av.map(function(x){return {v:x.v,c:x.c,r:hotRate(x.v)};}).filter(function(x){return x.r&&x.r.h>0;}).sort(function(a,b){return b.r.h-a.r.h;}).slice(0,10);
-  h+='<div class="grid2" id="sec-top"><div class="card"><h2>⭐ Top vídeos de todos os canais</h2>'+(top.length?'<div class="tw"><table><tbody>'+top.map(function(x,i){return '<tr><td class="mut" style="width:24px">'+(i+1)+'</td><td class="t"><div class="vl"><img class="thumb" loading="lazy" src="https://i.ytimg.com/vi/'+esc(x.v.id)+'/mqdefault.jpg" alt="" onerror="this.style.visibility=\'hidden\'"><div>'+vlink(x.v)+'<div>'+chip(x.c)+'</div></div></div></td><td title="'+fmtFull(x.v.views)+'"><b>'+fmt(x.v.views)+'</b></td></tr>';}).join('')+'</tbody></table></div>':'<div class="empty">Sem vídeos.</div>')+'</div>'+
-    '<div class="card"><h2>🔥 Em alta agora <span class="mut" style="font-weight:400;font-size:12px">views/hora nas últimas 24h</span></h2>'+(hot.length?'<div class="tw"><table><tbody>'+hot.map(function(x,i){return '<tr><td class="mut" style="width:24px">'+(i+1)+'</td><td class="t"><div class="vl"><img class="thumb" loading="lazy" src="https://i.ytimg.com/vi/'+esc(x.v.id)+'/mqdefault.jpg" alt="" onerror="this.style.visibility=\'hidden\'"><div>'+vlink(x.v)+'<div>'+chip(x.c)+'</div></div></div></td><td><b>'+x.r.txt+'</b></td></tr>';}).join('')+'</tbody></table></div><div class="note">"(est.)" = ainda sem histórico de 24h; usa views/dia desde a publicação.</div>':'<div class="empty">Nada em alta ainda.</div>')+'</div></div>';
-
-  h+='<div class="card" id="sec-tl"><h2>🗓 Uploads dos últimos 30 dias</h2><div class="chart" id="tl"></div></div>';
-  post.push(function(){timeline(document.getElementById('tl'));});
-  return h;
-}
-
 /* ---------- Visão de um canal ---------- */
 function insights(c,s){
   var vs=c.videos||[],out=[];
@@ -502,76 +448,6 @@ function insights(c,s){
   }else out.push('Nenhum vídeo com data de publicação conhecida.');
   return out;
 }
-function viewCanal(c){
-  var s=cstats(c),vs=c.videos||[],h='',col=colorOf(c);
-  var chUrl=c.handle?'https://www.youtube.com'+c.handle:'https://www.youtube.com/channel/'+c.id;
-  var stUrl='https://studio.youtube.com/channel/'+encodeURIComponent(c.id)+'/analytics';
-  h+='<div class="card"><div class="hdr">'+avatar(c,'l')+'<div style="flex:1;min-width:220px"><h1>'+esc(c.nome||c.id)+'</h1><div class="mut">'+esc(c.handle||'')+'</div>'+
-    (c.descricao?'<div class="d" style="margin-top:6px">'+esc(c.descricao)+'</div>':'')+
-    '<div class="links"><a href="'+esc(chUrl)+'" target="_blank" rel="noopener">▶ Abrir no YouTube</a><a href="'+esc(stUrl)+'" target="_blank" rel="noopener">📊 YouTube Studio</a><a href="javascript:void 0" class="rmch" data-rmch="'+esc(c.id)+'" data-nome="'+esc(c.nome||c.id)+'">✕ Remover do painel</a></div></div>'+
-    '<div style="text-align:right"><div class="mut" style="font-size:12px;text-transform:uppercase">Inscritos</div><div style="font-size:30px;font-weight:700" title="'+(s.ins==null?'inscritos ocultos':fmtFull(s.ins))+'">'+fmt(s.ins)+'</div></div></div></div>';
-  h+=secNav();
-  if(c.erro)h+='<div class="warn">Erro na coleta deste canal: '+esc(c.erro)+'</div>';
-  if(!vs.length){
-    h+='<div class="card"><div class="empty">Nenhum vídeo coletado para este canal'+(c.erro?' (houve erro na coleta)':'')+'.</div></div>';
-    return h;
-  }
-  var vpd=meanOf(vs.map(vViewsPerDay));
-  h+='<div class="kpis" id="sec-resumo">'+
-    kpi('Inscritos',fmt(s.ins),s.ins==null?'ocultos pelo canal':'',null,fmtFull(s.ins))+
-    kpi('Views',fmt(s.vt),'',null,fmtFull(s.vt))+
-    kpi('Vídeos',fmtFull(s.nv),s.nL+' longos · '+s.nS+' shorts')+
-    kpi('Likes',fmt(s.lt),'',null,fmtFull(s.lt))+
-    kpi('Likes/views',fmtPct(s.likepct,2),'taxa de engajamento')+
-    kpi('Média de views',fmt(s.media),'por vídeo')+
-    kpi('Mediana de views',fmt(s.med),'por vídeo')+
-    kpi('Views/dia (média)',fmtD(vpd),'média dos vídeos')+
-    kpiDelta('Δ inscritos 24h',delta(c.id,'inscritos',DAY))+kpiDelta('Δ inscritos 7d',delta(c.id,'inscritos',7*DAY))+
-    kpiDelta('Δ views 24h',delta(c.id,'views',DAY))+kpiDelta('Δ views 7d',delta(c.id,'views',7*DAY))+
-  '</div>';
-  h+=secDiario(c);
-  h+=chartCard('Evolução do canal','chC',[],true);
-  post.push(function(){lineChart(document.getElementById('chC'),[{name:state.metric==='views'?'Views':'Inscritos',color:col,pts:series(c.id,state.metric)}]);document.getElementById('chCn').textContent=histNote();});
-
-  var ord=vs.slice().sort(function(a,b){var x=pubT(a),y=pubT(b);if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return x-y;});
-  h+='<div class="card"><h2>Views por vídeo <span class="mut" style="font-weight:400;font-size:12px">em ordem de publicação · <span style="color:#2ecc71">■</span> melhor · <span style="color:#a65a60">■</span> abaixo da mediana</span></h2><div class="chart" id="chB"></div></div>';
-  post.push(function(){barChart(document.getElementById('chB'),ord,s.med);});
-
-  var ins=insights(c,s);
-  var shortPct=vs.length?vs.filter(function(v){return v.short;}).length/vs.length*100:null;
-  var vpi=(s.ins>0&&s.vt!=null)?s.vt/s.ins:null;
-  h+='<div class="grid2"><div class="card"><h2>Insights automáticos</h2><ul class="ins">'+ins.map(function(t){return '<li>'+t+'</li>';}).join('')+'</ul></div>'+
-    '<div class="card"><h2>Público</h2><div class="note" style="margin:0 0 10px;color:var(--tx)">Dados demográficos (idade, país, retenção, origem do tráfego) só existem no YouTube Studio / Analytics API com login do dono do canal — não dá para coletá-los de forma pública.</div>'+
-    '<div class="links" style="margin:0 0 12px"><a href="'+esc(stUrl)+'" target="_blank" rel="noopener">📊 Abrir Analytics no Studio</a></div>'+
-    '<div class="kpis" style="margin:0;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">'+
-    kpi('Engajamento',fmtPct(s.likepct,2),'likes / views')+kpi('Shorts × longos',fmtPct(shortPct,0),s.nS+' shorts · '+s.nL+' longos')+kpi('Views / inscrito',vpi==null?'—':nf1.format(vpi),s.ins==null?'inscritos ocultos':'')+'</div></div></div>';
-
-  h+=secDiag(c,s)+secConc(c,s)+secDobra(c);
-  var G={titulo:function(r){return String(r.v.titulo||'').toLowerCase();},tipo:function(r){return r.v.short?1:0;},dur:function(r){return r.v.duracao;},pub:function(r){return pubT(r.v);},views:function(r){return r.v.views;},likes:function(r){return r.v.likes;},likepct:function(r){return r.lp;},vpd:function(r){return r.vpd;},d24:function(r){return r.d24;},perf:function(r){return r.perf;}};
-  var rows=vs.map(function(v){return {v:v,lp:(isn(v.likes)&&v.views>0)?v.likes/v.views*100:null,vpd:vViewsPerDay(v),d24:vDelta24(v),perf:(s.med>0&&isn(v.views))?v.views/s.med:null};});
-  rows=sortRows(rows,state.sortVid,G);
-  h+='<div class="card" id="sec-videos"><h2>Vídeos <span class="mut" style="font-weight:400;font-size:12px">clique numa linha para ver a evolução de views</span></h2><div class="tw"><table class="stk"><thead><tr><th class="t">Thumb</th>'+
-    th('v','titulo','Título','t')+th('v','tipo','Tipo')+th('v','dur','Duração')+th('v','pub','Publicado')+th('v','views','Views')+th('v','likes','Likes')+th('v','likepct','Like %')+th('v','vpd','Views/dia')+th('v','d24','Δ 24h')+th('v','perf','vs mediana')+'<th></th></tr></thead><tbody>';
-  rows.forEach(function(r){
-    var v=r.v,p=pubT(v),perfCls=r.perf==null?'mut':r.perf>=1?'pos':'neg';
-    h+='<tr class="vr" data-v="'+esc(v.id)+'"><td class="t vthumb"><img class="thumb" loading="lazy" src="https://i.ytimg.com/vi/'+esc(v.id)+'/mqdefault.jpg" alt="" onerror="this.style.visibility=\'hidden\'"></td>'+
-      '<td class="t ttl">'+vlink(v)+'</td><td><span class="badge'+(v.short?' sh':'')+'">'+(v.short?'Short':'Longo')+'</span></td><td>'+fDur(v.duracao)+'</td>'+
-      '<td class="full">'+(p==null?'—':fDate(p)+' <span class="mut">('+daysAgoTxt(p)+')</span>')+'</td><td title="'+fmtFull(v.views)+'">'+fmt(v.views)+'</td><td>'+fmt(v.likes)+'</td><td>'+fmtPct(r.lp,2)+'</td><td>'+fmtD(r.vpd)+'</td>'+
-      '<td class="'+dcls(r.d24)+'">'+(r.d24==null?'—':fmtDelta(r.d24))+'</td><td class="'+perfCls+'"><b>'+(r.perf==null?'—':nf1.format(r.perf)+'×')+'</b></td><td><a href="javascript:void 0" class="delv" title="Apagar do painel (vídeo que saiu do ar)" data-delv="'+esc(v.id)+'">🗑</a></td></tr>';
-    if(state.open[v.id]){
-      h+='<tr class="exp"><td colspan="11" style="text-align:left"><div class="chart" id="sp-'+esc(v.id)+'"></div><div class="note" id="sp-'+esc(v.id)+'n"></div></td></tr>';
-      post.push(function(){
-        var host=document.getElementById('sp-'+v.id);if(!host)return;
-        var pts=(v.serie||[]).map(function(x){return [ts(x[0]),x[1]];}).filter(function(x){return x[0]!=null&&isn(x[1]);});
-        lineChart(host,[{name:'Views',color:col,pts:pts}],{h:170});
-        if(pts.length<2)document.getElementById('sp-'+v.id+'n').textContent='Só '+pts.length+' coleta(s) deste vídeo até agora — a curva aparece conforme o histórico cresce.';
-      });
-    }
-  });
-  h+='</tbody></table></div></div>';
-  return h;
-}
-
 /* ---------- views diários ---------- */
 function EX(){return window.EXTRAS||{};}
 function diarioDias(){return Object.keys(P().diario||{}).sort();}
@@ -621,7 +497,7 @@ function dailyBars(host,days,sers,o){
   host.innerHTML='<svg width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'">'+g+'</svg>';
 }
 function toMap(arr){var o={};arr.forEach(function(x){if(isn(x.v))o[x.d]=x.v;});return o;}
-function dailyToggle(){return '<span class="sp"></span><span class="seg"><button type="button" data-dm="views" class="'+(state.dmetric==='views'?'on':'')+'">Views/dia</button> <button type="button" data-dm="inscritos" class="'+(state.dmetric==='inscritos'?'on':'')+'">Inscritos/dia</button></span>';}
+function dailyToggle(){return '<span class="sp"></span><span class="seg"><button type="button" data-dm="views" class="'+(state.dmetric==='views'?'on':'')+'">Views/dia</button> <button type="button" data-dm="inscritos" class="'+(state.dmetric==='inscritos'?'on':'')+'">Inscritos/dia</button> <button type="button" data-dm="comentarios" class="'+(state.dmetric==='comentarios'?'on':'')+'">Comentários/dia</button></span>';}
 function dailyKpis(st,lbl){
   return '<div class="kpis" style="margin:12px 0 0">'+
     kpi(lbl+' hoje',fmt(st.hoje),'parcial, até agora',null,fmtFull(st.hoje))+
@@ -709,10 +585,10 @@ function diag(c,s){
 function notaCls(n){return !isn(n)?'mut':n>=7?'pos':n>=5?'warnc':'neg';}
 
 /* ---------- seções do canal ---------- */
-function secNav(){return '<nav class="secnav">'+[['sec-resumo','Resumo'],['sec-diario','📅 Diário'],['sec-diag','🩺 Diagnóstico'],['sec-conc','🥊 Concorrência'],['sec-dobra','🔀 Dobra de nichos'],['sec-videos','🎞 Vídeos']].map(function(x){return '<a href="javascript:void 0" data-goto="'+x[0]+'">'+x[1]+'</a>';}).join('')+'</nav>';}
-function secNavGeral(){return '<nav class="secnav">'+[['sec-rank','🏆 Ranking'],['sec-saude','🩺 Saúde'],['sec-gdiario','📅 Diário'],['sec-chG','📈 Evolução'],['sec-top','⭐ Top vídeos'],['sec-tl','🗓 Uploads']].map(function(x){return '<a href="javascript:void 0" data-goto="'+x[0]+'">'+x[1]+'</a>';}).join('')+'</nav>';}
+function secNav(){return '<nav class="secnav">'+[['sec-hero','🎬 Destaque'],['sec-vids','🎞 Vídeos'],['sec-analise','📊 Análise'],['sec-f-diario','📅 Diário'],['sec-f-diag','🩺 Diagnóstico'],['sec-f-conc','🥊 Concorrência'],['sec-f-dobra','🔀 Dobra'],['sec-f-tabela','📋 Tabela']].map(function(x){return '<a href="javascript:void 0" data-goto="'+x[0]+'">'+x[1]+'</a>';}).join('')+'</nav>';}
+function secNavGeral(){return '<nav class="secnav">'+[['sec-hero','🎬 Último vídeo'],['sec-vids','🎞 Vídeos'],['sec-analise','📊 Macro'],['sec-rank','🏆 Ranking'],['sec-f-saude','🩺 Saúde'],['sec-f-gdiario','📅 Diário'],['sec-f-top','⭐ Top'],['sec-f-tl','🗓 Uploads']].map(function(x){return '<a href="javascript:void 0" data-goto="'+x[0]+'">'+x[1]+'</a>';}).join('')+'</nav>';}
 function secDiario(c){
-  var m=state.dmetric,arr=dailyOf(c.id,m),st=dStats(arr),h='<div class="card" id="sec-diario"><h2>📅 '+(m==='views'?'Views':'Inscritos')+' por dia'+dailyToggle()+'</h2><div class="chart" id="chD"></div>'+dailyKpis(st,m==='views'?'Views':'Inscritos')+'<div class="note">Dia = calendário de Brasília. Hoje é parcial (barra mais clara). Cada barra = total do dia seguinte − anterior.</div></div>';
+  var m=state.dmetric,arr=dailyOf(c.id,m),st=dStats(arr),h='<div class="card" id="sec-diario"><h2>📅 '+({views:'Views',inscritos:'Inscritos',comentarios:'Comentários'}[m])+' por dia'+dailyToggle()+'</h2><div class="chart" id="chD"></div>'+dailyKpis(st,m==='views'?'Views':'Inscritos')+'<div class="note">Dia = calendário de Brasília. Hoje é parcial (barra mais clara). Cada barra = total do dia seguinte − anterior.</div></div>';
   post.push(function(){dailyBars(document.getElementById('chD'),diarioDias(),[{name:c.nome,color:colorOf(c),map:toMap(arr)}]);});
   return h;
 }
@@ -773,7 +649,7 @@ function secDobra(c){
 function geralDiario(){
   var m=state.dmetric,cs=canais(),arr=dailyGeral(m),st=dStats(arr);
   var sers=cs.map(function(c){return {name:c.nome,color:colorOf(c),map:toMap(dailyOf(c.id,m))};});
-  var h='<div class="card" id="sec-gdiario"><h2>📅 '+(m==='views'?'Views':'Inscritos')+' por dia — todos os canais'+dailyToggle()+'</h2><div class="chart" id="chGD"></div>'+
+  var h='<div class="card" id="sec-gdiario"><h2>📅 '+({views:'Views',inscritos:'Inscritos',comentarios:'Comentários'}[m])+' por dia — todos os canais'+dailyToggle()+'</h2><div class="chart" id="chGD"></div>'+
     '<div class="leg">'+sers.map(function(s){return '<span><i class="dot" style="background:'+s.color+'"></i>'+esc(s.name)+'</span>';}).join('')+'</div>'+dailyKpis(st,m==='views'?'Views':'Inscritos');
   var hk=hojeKey(),rows=cs.map(function(c){var a=dailyOf(c.id,m),x=dStats(a);return {c:c,x:x};}).sort(function(a,b){return (b.x.ontem||0)-(a.x.ontem||0);});
   h+='<div class="tw" style="margin-top:12px"><table class="stk"><thead><tr><th class="t">Placar diário</th><th>Hoje</th><th>Ontem</th><th>Média 7d</th><th>Tendência</th><th>30 dias</th><th>Melhor dia</th></tr></thead><tbody>'+
@@ -787,6 +663,230 @@ function geralSaude(){
   return '<div class="card" id="sec-saude"><h2>🩺 Saúde dos canais e próxima ação <span class="mut">clique no canal para o diagnóstico completo, concorrência e dobra de nichos</span></h2><div class="tw"><table class="stk"><thead><tr><th class="t">Canal</th><th>Nota</th><th>Raio-X</th><th class="t">Maior gargalo</th><th class="t">Fazer agora</th><th class="t">Próximo vídeo (dobra)</th></tr></thead><tbody>'+
     rows.map(function(r){var d1=r.Do&&r.Do.dobras&&r.Do.dobras[0];return '<tr><td><a class="nm" href="#'+esc(r.c.id)+'">'+avatar(r.c)+'<span>'+esc(r.c.nome)+'</span></a></td><td><span class="nota s '+notaCls(r.D.nota)+'">'+(isn(r.D.nota)?nf1.format(r.D.nota):'—')+'</span></td><td>'+(r.R&&isn(r.R.nota_geral)?'<span class="nota s '+notaCls(r.R.nota_geral)+'">'+nf1.format(r.R.nota_geral)+'</span>':'<span class="mut">—</span>')+'</td>'+
       '<td class="t ttl">'+(r.pior?r.pior.icon+' '+r.pior.area+' <span class="mut">('+r.pior.titulo+')</span>':'<span class="mut">canal começando</span>')+'</td><td class="t ttl">'+(r.pior?r.pior.fazer[0]:r.D.acoes[0])+'</td><td class="t ttl">'+(d1&&d1.titulos&&d1.titulos[0]?'<span class="tit" data-copy="'+esc(d1.titulos[0])+'">'+esc(d1.titulos[0])+'</span>':'<span class="mut">gerando…</span>')+'</td></tr>';}).join('')+'</tbody></table></div></div>';
+}
+
+/* ---------- UI v3: blocos recolhíveis, vídeo principal, cartões de vídeo ---------- */
+function LS(k,d){try{var x=JSON.parse(localStorage.getItem(k));return x==null?d:x;}catch(e){return d;}}
+function LSset(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+state.fold=LS('painel_fold',{});state.sel={};
+function isOpen(id){return !!state.fold[id];}
+function fold(id,title,resumo,bodyFn){
+  var o=isOpen(id),h='<section class="fold'+(o?' open':'')+'" id="sec-f-'+id+'"><button type="button" class="fh" data-fold="'+id+'" aria-expanded="'+o+'"><span class="ft">'+title+'</span><span class="fr">'+(resumo||'')+'</span><span class="fx">'+(o?'Recolher':'Expandir')+'<i>▾</i></span></button>';
+  if(o){var b='';try{b=bodyFn();}catch(e){b='<div class="empty">Erro: '+esc(e.message)+'</div>';}h+='<div class="fb">'+b+'</div>';}
+  return h+'</section>';
+}
+function dayKey(t){return new Intl.DateTimeFormat('en-CA',{timeZone:TZ}).format(t);}
+function addDays(k,n){return new Date(Date.parse(k+'T12:00:00Z')+n*DAY).toISOString().slice(0,10);}
+function dayDiff(a,b){return Math.round((Date.parse(b)-Date.parse(a))/DAY);}
+function vDaily(v){
+  var p=pubT(v);if(p==null)return [];
+  var pd=dayKey(p),hk=hojeKey(),vd=v.vdia||{},known={},prevK=null,prevV=null;
+  Object.keys(vd).filter(function(k){return k>=pd;}).sort().forEach(function(k){var x=vd[k];if(!isn(x))return;
+    var d=null,span=1;if(prevK!=null){d=Math.max(0,x-prevV);span=dayDiff(prevK,k);}else if(k===pd)d=x;
+    known[k]={v:d,span:span,tot:x};prevK=k;prevV=x;});
+  var start=pd;if(dayDiff(pd,hk)>59)start=addDays(hk,-59);
+  var out=[];for(var k=start;k<=hk&&out.length<60;k=addDays(k,1)){var kn=known[k];out.push({d:k,n:dayDiff(pd,k)+1,v:kn?kn.v:null,span:kn?kn.span:1,tot:kn?kn.tot:null,hoje:k===hk});}
+  return out;
+}
+function vDailyBars(host,arr,color){
+  var W=Math.max(host.clientWidth||600,280),H=W<520?180:210,m={l:46,r:8,t:16,b:30};
+  if(!arr.length||!arr.some(function(x){return isn(x.v);})){host.innerHTML='<div class="empty">Ainda sem dia fechado para este vídeo — a contagem diária começa a partir de agora e cada novo dia vira uma barra.</div>';return;}
+  arr=arr.slice();var lastK=arr[arr.length-1];while(arr.length<7){lastK={d:addDays(lastK.d,1),n:lastK.n+1,v:null,fut:true};arr.push(lastK);}
+  var mx=Math.max(4,niceMax(Math.max(1,Math.max.apply(null,arr.map(function(x){return isn(x.v)?x.v:0;}))))),bw=(W-m.l-m.r)/arr.length,sy=function(v){return H-m.b-v/mx*(H-m.t-m.b);};
+  var g='';for(var i=0;i<=4;i++){var yv=mx*i/4,yy=sy(yv);g+='<line x1="'+m.l+'" x2="'+(W-m.r)+'" y1="'+yy+'" y2="'+yy+'" stroke="#26262f"/><text x="'+(m.l-6)+'" y="'+(yy+4)+'" text-anchor="end" fill="#8b8b99" font-size="11">'+tickFmt(yv)+'</text>';}
+  var step=Math.max(1,Math.ceil(arr.length/Math.floor((W-m.l-m.r)/40)));
+  arr.forEach(function(x,i){var w=Math.min(46,Math.max(2,bw*0.72)),bx=m.l+i*bw+(bw-w)/2;
+    if(isn(x.v)){var y=sy(x.v),tt='Dia '+x.n+' ('+fDia(x.d)+(x.hoje?', hoje — parcial':'')+'): +'+fmtFull(x.v)+' views'+(x.span>1?' (soma de '+x.span+' dias sem coleta)':'')+' · total '+fmtFull(x.tot);
+      g+='<rect x="'+bx.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+w.toFixed(1)+'" height="'+Math.max(1,H-m.b-y).toFixed(1)+'" rx="3" fill="'+color+'"'+(x.hoje?' fill-opacity=".5"':'')+'><title>'+esc(tt)+'</title></rect>';
+      if(bw>=26)g+='<text x="'+(bx+w/2).toFixed(1)+'" y="'+(y-4).toFixed(1)+'" text-anchor="middle" fill="#ececf1" font-size="10">'+fmt(x.v)+'</text>';}
+    else g+='<rect x="'+bx.toFixed(1)+'" y="'+(H-m.b-3)+'" width="'+w.toFixed(1)+'" height="3" rx="1" fill="'+(x.fut?'#1f1f27':'#33333d')+'"><title>Dia '+x.n+' ('+fDia(x.d)+'): '+(x.fut?'ainda não chegou':'sem coleta')+'</title></rect>';
+    if(i%step===0||i===arr.length-1)g+='<text x="'+(bx+w/2).toFixed(1)+'" y="'+(H-16)+'" text-anchor="middle" fill="'+(x.hoje?'#ececf1':x.fut?'#4a4a55':'#8b8b99')+'" font-size="10">D'+x.n+'</text><text x="'+(bx+w/2).toFixed(1)+'" y="'+(H-4)+'" text-anchor="middle" fill="#6b6b78" font-size="9">'+(x.hoje?'hoje':fDia(x.d))+'</text>';
+  });
+  host.innerHTML='<svg width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'">'+g+'</svg>';
+}
+function thumbUrl(id,q){return 'https://i.ytimg.com/vi/'+esc(id)+'/'+(q||'mqdefault')+'.jpg';}
+function sv(ic,l,v,sub){return '<div class="st"><span class="sl">'+ic+' '+l+'</span><b title="'+fmtFull(v)+'">'+fmt(v)+'</b>'+(sub?'<span class="ss">'+sub+'</span>':'')+'</div>';}
+function hero(v,c,s,ctx){
+  var p=pubT(v),d24=vDelta24(v),vpd=vViewsPerDay(v),perf=(s.med>0&&isn(v.views))?v.views/s.med:null,open=isOpen('hero');
+  var lp=(isn(v.likes)&&v.views>0)?v.likes/v.views*100:null,cpm=(isn(v.comentarios)&&v.views>0)?v.comentarios/v.views*1000:null;
+  var ord=(c.videos||[]).filter(function(x){return isn(x.views);}).sort(function(a,b){return b.views-a.views;}),rank=ord.indexOf(v)+1;
+  var hr=hotRate(v),col=colorOf(c);
+  var pills=[];
+  if(isn(d24))pills.push('<span class="pill pos">+'+fmt(d24)+' views em 24h</span>');
+  if(isn(vpd))pills.push('<span class="pill">'+fmtD(vpd)+' views/dia</span>');
+  if(perf!=null&&p!=null&&refT()-p>=2*DAY)pills.push('<span class="pill '+(perf>=1?'pos':'neg')+'">'+(perf<1?nf2:nf1).format(perf)+'× a mediana do canal</span>');
+  else if(p!=null&&refT()-p<2*DAY)pills.push('<span class="pill">🆕 menos de 48 h no ar</span>');
+  var h='<div class="card herocard" id="sec-hero"><div class="hero">'+
+    '<a class="hthumb" href="https://youtu.be/'+esc(v.id)+'" target="_blank" rel="noopener"><img src="'+thumbUrl(v.id,'hqdefault')+'" alt="" onerror="this.style.visibility=\'hidden\'"><span class="vbadge">'+(v.short?'Short':fDur(v.duracao))+'</span><span class="play">▶</span></a>'+
+    '<div class="hbody"><div class="hk">'+(ctx==='g'?'<a href="#'+esc(c.id)+'" class="hch">'+avatar(c,'s')+esc(c.nome)+'</a><span class="dotsep"></span>':'')+'<span>'+(ctx==='g'?'Último vídeo postado':'Vídeo em destaque')+' · '+daysAgoTxt(p)+(p!=null?' às '+dfShortT.format(p).split(' ').pop():'')+'</span></div>'+
+    '<h3 class="htitle">'+vlink(v)+'</h3>'+
+    '<div class="hstats">'+sv('👁','Views',v.views,isn(d24)?'+'+fmt(d24)+' 24h':'')+sv('👍','Curtidas',v.likes,lp!=null?fmtPct(lp,1)+' das views':'')+sv('💬','Comentários',v.comentarios,cpm!=null?nf1.format(cpm)+' por mil views':'')+'</div>'+
+    '<div class="hpills">'+pills.join('')+'</div>'+
+    '<button type="button" class="hexp" data-fold="hero" aria-expanded="'+open+'">'+(open?'Recolher análise':'Expandir análise')+' <i>'+(open?'▴':'▾')+'</i></button></div></div>';
+  if(open){
+    var dl=vDaily(v),fech=dl.filter(function(x){return !x.hoje&&isn(x.v);}),best=null;fech.forEach(function(x){if(best==null||x.v>best.v)best=x;});
+    var hoje=dl.length&&dl[dl.length-1].hoje?dl[dl.length-1].v:null;
+    h+='<div class="hmore"><div class="mini">'+
+      mk('Hoje',fmt(hoje),'parcial')+mk('Ontem',fech.length&&fech[fech.length-1].d===addDays(hojeKey(),-1)?fmt(fech[fech.length-1].v):'—','dia fechado')+
+      mk('Melhor dia',best?fmt(best.v):'—',best?'dia '+best.n+' ('+fDia(best.d)+')':'')+mk('Ritmo agora',hr?hr.txt:'—',hr&&hr.real?'últimas 24h':'estimado')+
+      mk('Rank no canal',rank?'#'+rank:'—','de '+ord.length+' vídeos')+mk('Curtidas/views',fmtPct(lp,2),'engajamento')+
+      mk('Coment./mil views',cpm==null?'—':nf1.format(cpm),'conversa')+mk('Publicado',p==null?'—':fDate(p),p==null?'':dfShortT.format(p).split(' ').pop()+' (Brasília)')+'</div>'+
+      '<h4>📅 Views por dia desde a postagem</h4><div class="chart" id="hvd"></div><div class="note">D1 = dia da postagem (calendário de Brasília). Barra clara = hoje, ainda parcial. A contagem diária por vídeo é registrada a partir de 22/12/2026.</div>'+
+      '<h4>📈 Curva acumulada (últimas coletas)</h4><div class="chart" id="hcur"></div></div>';
+    post.push(function(){var a=document.getElementById('hvd');if(a)vDailyBars(a,dl,col);
+      var b=document.getElementById('hcur');if(b){var pts=(v.serie||[]).map(function(x){return [ts(x[0]),x[1]];}).filter(function(x){return x[0]!=null&&isn(x[1]);});lineChart(b,[{name:'Views',color:col,pts:pts}],{h:170});}});
+  }
+  return h+'</div>';
+}
+function mk(l,v,s){return '<div class="mk"><span>'+l+'</span><b>'+v+'</b><em>'+(s||'&nbsp;')+'</em></div>';}
+function vcard(v,c,sel,ctx){
+  var p=pubT(v),novo=p!=null&&refT()-p<2*DAY;
+  return '<a class="vc'+(sel?' sel':'')+'" href="javascript:void 0" data-pick="'+esc(ctx)+'|'+esc(c.id)+'|'+esc(v.id)+'" title="'+esc(v.titulo)+'"><span class="vt"><img loading="lazy" src="'+thumbUrl(v.id)+'" alt="" onerror="this.style.visibility=\'hidden\'"><span class="vbadge">'+(v.short?'Short':fDur(v.duracao))+'</span>'+(novo?'<span class="vnew">novo</span>':'')+'</span>'+
+    '<span class="vi"><span class="vtt">'+esc(v.titulo||v.id)+'</span><span class="vm">'+(ctx==='geral'?'<i class="dot" style="background:'+colorOf(c)+'"></i>'+esc(c.nome)+' · ':'')+daysAgoTxt(p)+'</span>'+
+    '<span class="vs"><span title="views">👁 '+fmt(v.views)+'</span><span title="curtidas">👍 '+fmt(v.likes)+'</span><span title="comentários">💬 '+fmt(v.comentarios)+'</span></span></span></a>';
+}
+function vstrip(list,ctx,selId,titulo){
+  var all=isOpen('allv-'+ctx),N=10,show=all?list:list.slice(0,N);
+  var h='<div class="card" id="sec-vids"><h2>'+titulo+' <span class="mut">'+list.length+' vídeo(s) · clique para ver a análise</span></h2><div class="vgrid">'+
+    show.map(function(x){return vcard(x.v,x.c,x.v.id===selId,ctx);}).join('')+'</div>';
+  if(list.length>N)h+='<button type="button" class="more" data-fold="allv-'+esc(ctx)+'">'+(all?'Mostrar menos ▴':'Ver todos os '+list.length+' vídeos ▾')+'</button>';
+  return h+'</div>';
+}
+function kpiBlock(id,main,extra){
+  var o=isOpen(id);
+  return '<div class="kpis kmain">'+main.join('')+'</div>'+(o?'<div class="kpis kextra">'+extra.join('')+'</div>':'')+
+    '<button type="button" class="more" data-fold="'+id+'">'+(o?'Menos métricas ▴':'Mais métricas ▾')+'</button>';
+}
+function dsub(d,lbl){return isn(d)?'<span class="'+dcls(d)+'">'+fmtDelta(d)+'</span> '+lbl:'<span class="mut">coletando '+lbl+'</span>';}
+function txtResumo(html,n){var t=String(html).replace(/<[^>]+>/g,'').replace(/&[a-z#0-9]+;/gi,' ');return esc(t.length>n?t.slice(0,n-1)+'…':t);}
+
+/* ---------- Visão geral ---------- */
+function viewGeral(){
+  var cs=canais(),st=cs.map(cstats),h='';
+  var insT=0,anyIns=false,viewsT=0,vidsT=0,likesT=0,comT=0,hidden=0;
+  st.forEach(function(s){if(s.ins!=null){insT+=s.ins;anyIns=true;}else hidden++;viewsT+=s.vt||0;vidsT+=s.nv||0;likesT+=s.lt||0;comT+=s.com||0;});
+  var lista=[];cs.forEach(function(c){(c.videos||[]).forEach(function(v){lista.push({v:v,c:c});});});
+  lista.sort(function(a,b){return (pubT(b.v)||0)-(pubT(a.v)||0);});
+  var sel=state.sel.geral,cur=null;if(sel)lista.forEach(function(x){if(x.c.id===sel.c&&x.v.id===sel.v)cur=x;});if(!cur)cur=lista[0];
+  h+=secNavGeral();
+  if(cur)h+=hero(cur.v,cur.c,cstats(cur.c),'g');
+  h+=vstrip(lista.slice(0,40),'geral',cur&&cur.v.id,'🎞 Últimos vídeos postados');
+  h+='<div class="card" id="sec-analise"><h2>📊 Visão macro <span class="mut">'+cs.length+' canais</span></h2>'+kpiBlock('kpis-g',[
+    kpi('Inscritos',anyIns?fmt(insT):'—',dsub(delta(null,'inscritos',DAY),'24h'),null,fmtFull(insT)),
+    kpi('Views',fmt(viewsT),dsub(delta(null,'views',DAY),'24h'),null,fmtFull(viewsT)),
+    kpi('Comentários',fmt(comT),dsub(delta(null,'comentarios',DAY),'24h'),null,fmtFull(comT)),
+    kpi('Curtidas',fmt(likesT),viewsT>0?fmtPct(likesT/viewsT*100)+' das views':'',null,fmtFull(likesT))],[
+    kpi('Vídeos',fmt(vidsT),cs.length+' canais',null,fmtFull(vidsT)),
+    kpiDelta('Δ inscritos 7d',delta(null,'inscritos',7*DAY)),kpiDelta('Δ views 7d',delta(null,'views',7*DAY)),
+    kpi('Coment./mil views',viewsT>0?nf1.format(comT/viewsT*1000):'—','conversa no canal'),
+    kpi('Inscritos ocultos',hidden,hidden?'canal(is) sem número público':'nenhum')])+'</div>';
+
+  var G={nome:function(r){return r.nome.toLowerCase();},inscritos:function(r){return r.ins;},views:function(r){return r.vt;},videos:function(r){return r.nv;},media:function(r){return r.media;},mediana:function(r){return r.med10;},likepct:function(r){return r.likepct;},com:function(r){return r.com;},v24:function(r){return r.v24;},last:function(r){return r.last;}};
+  var rows=sortRows(st,state.sortRank,G);
+  var RS=[['views','Views'],['inscritos','Inscritos'],['v24','Views 24h'],['com','Comentários'],['videos','Vídeos'],['media','Média/vídeo'],['mediana','Mediana (últ. 10)'],['likepct','Likes/views'],['last','Último upload'],['nome','Nome']];
+  var selR='<select class="rsort" aria-label="Ordenar ranking">'+RS.map(function(o){return '<option value="'+o[0]+'"'+(state.sortRank.k===o[0]?' selected':'')+'>Ordenar: '+o[1]+'</option>';}).join('')+'</select>';
+  h+='<div class="card" id="sec-rank"><h2>🏆 Ranking dos canais <span class="mut desk">clique no cabeçalho para ordenar</span><span class="sp"></span>'+selR+'</h2><div class="tw"><table class="stk"><thead><tr>'+
+    th('r','nome','Canal','t')+th('r','inscritos','Inscritos')+th('r','views','Views')+th('r','v24','Views 24h')+th('r','com','Comentários')+th('r','videos','Vídeos')+th('r','mediana','Mediana (últ. 10)')+th('r','likepct','Likes/views')+th('r','last','Último upload')+'<th>Tendência</th></tr></thead><tbody>';
+  rows.forEach(function(r,ri){
+    var c=r.c,sp=spark(series(c.id,'views').map(function(p){return p[1];}),80,24,colorOf(c));
+    h+='<tr><td><a class="nm" href="#'+esc(c.id)+'"><span class="rk'+(ri<3?' g'+(ri+1):'')+'">'+(ri+1)+'</span>'+avatar(c)+'<span>'+esc(r.nome)+(c.erro?' <span class="badge" title="'+esc(c.erro)+'">erro</span>':'')+'</span></a></td>'+
+      '<td title="'+esc(r.ins==null?'inscritos ocultos':fmtFull(r.ins))+'">'+fmt(r.ins)+'</td><td title="'+fmtFull(r.vt)+'"><b>'+fmt(r.vt)+'</b></td>'+
+      '<td class="'+dcls(r.v24)+'">'+(r.v24==null?'—':fmtDelta(r.v24))+'</td><td title="'+fmtFull(r.com)+'">'+fmt(r.com)+'</td><td>'+fmtFull(r.nv)+'</td><td>'+fmt(r.med10)+'</td><td>'+fmtPct(r.likepct)+'</td><td>'+daysAgoTxt(r.last)+'</td><td>'+sp+'</td></tr>';
+  });
+  if(!rows.length)h+='<tr><td colspan="10" class="t mut">Nenhum canal.</td></tr>';
+  h+='</tbody></table></div></div>';
+
+  var sa=cs.map(function(c){var D=diag(c,cstats(c));return {c:c,n:D.nota};}).filter(function(x){return isn(x.n);}).sort(function(a,b){return a.n-b.n;});
+  h+=fold('saude','🩺 Saúde dos canais',sa.length?'pior nota: <b>'+esc(sa[0].c.nome)+'</b> '+nf1.format(sa[0].n)+'/10':'',geralSaude);
+  var gd=dStats(dailyGeral('views'));
+  h+=fold('gdiario','📅 Views por dia',(isn(gd.ontem)?'ontem <b>'+fmt(gd.ontem)+'</b> · ':'')+(isn(gd.m7)?'média 7d '+fmt(gd.m7):'')+(isn(gd.tend)?' · <span class="'+dcls(gd.tend)+'">'+(gd.tend>=0?'▲':'▼')+fmtPct(Math.abs(gd.tend),0)+'</span>':''),geralDiario);
+  var sers=cs.map(function(c,i){return {name:c.nome,color:PALETTE[i%PALETTE.length],pts:series(c.id,state.metric)};});
+  h+=fold('evolg','📈 Evolução por canal','Δ views 7d <b>'+fmtDelta(delta(null,'views',7*DAY))+'</b>',function(){
+    post.push(function(){var e=document.getElementById('chG');if(e){lineChart(e,sers);document.getElementById('chGn').textContent=histNote();}});return chartCard('📈 Evolução por canal','chG',sers,true);});
+  var tot=st.reduce(function(a,s){return a+(s.vt||0);},0),lead=st.slice().sort(function(a,b){return (b.vt||0)-(a.vt||0);})[0];
+  h+=fold('part','🥧 Participação nas views',lead&&tot?'<b>'+esc(lead.nome)+'</b> = '+fmtPct(lead.vt/tot*100,0)+' das views':'',function(){
+    if(!(tot>0))return '<div class="empty">Sem views para distribuir.</div>';
+    return '<div class="pbar">'+st.filter(function(s){return s.vt>0;}).map(function(s){var p=s.vt/tot*100;return '<div style="width:'+p+'%;background:'+colorOf(s.c)+'" title="'+esc(s.nome)+': '+fmtPct(p)+'"></div>';}).join('')+'</div>'+
+      '<div class="leg">'+st.map(function(s){return '<span><i class="dot" style="background:'+colorOf(s.c)+'"></i>'+esc(s.nome)+' <b style="color:var(--tx)">'+fmtPct(tot?(s.vt||0)/tot*100:null)+'</b></span>';}).join('')+'</div>';});
+  var av=allVideos(),top=av.filter(function(x){return isn(x.v.views);}).sort(function(a,b){return b.v.views-a.v.views;}).slice(0,10);
+  var hot=av.map(function(x){return {v:x.v,c:x.c,r:hotRate(x.v)};}).filter(function(x){return x.r&&x.r.h>0;}).sort(function(a,b){return b.r.h-a.r.h;}).slice(0,10);
+  h+=fold('top','⭐ Top vídeos e em alta',hot[0]?'em alta: <b>'+txtResumo(hot[0].v.titulo,48)+'</b> '+hot[0].r.txt:'',function(){
+    var row=function(x,i,val){return '<tr><td class="mut" style="width:24px">'+(i+1)+'</td><td class="t"><div class="vl"><img class="thumb" loading="lazy" src="'+thumbUrl(x.v.id)+'" alt="" onerror="this.style.visibility=\'hidden\'"><div>'+vlink(x.v)+'<div>'+chip(x.c)+' <span class="mut" style="font-size:12px">· 👍 '+fmt(x.v.likes)+' · 💬 '+fmt(x.v.comentarios)+'</span></div></div></div></td><td><b>'+val+'</b></td></tr>';};
+    return '<div class="grid2"><div><h3 class="h3">⭐ Mais vistos</h3>'+(top.length?'<div class="tw"><table><tbody>'+top.map(function(x,i){return row(x,i,fmt(x.v.views));}).join('')+'</tbody></table></div>':'<div class="empty">Sem vídeos.</div>')+'</div>'+
+      '<div><h3 class="h3">🔥 Em alta agora <span class="mut" style="font-weight:400;font-size:12px">views/hora nas últimas 24h</span></h3>'+(hot.length?'<div class="tw"><table><tbody>'+hot.map(function(x,i){return row(x,i,x.r.txt);}).join('')+'</tbody></table></div>':'<div class="empty">Nada em alta ainda.</div>')+'</div></div>';});
+  var n30=lista.filter(function(x){var p=pubT(x.v);return p!=null&&refT()-p<=30*DAY;}).length;
+  h+=fold('tl','🗓 Uploads dos últimos 30 dias','<b>'+n30+'</b> vídeos',function(){post.push(function(){var e=document.getElementById('tl');if(e)timeline(e);});return '<div class="chart" id="tl"></div>';});
+  return h;
+}
+
+/* ---------- Visão de um canal ---------- */
+function viewCanal(c){
+  var s=cstats(c),vs=c.videos||[],h='',col=colorOf(c);
+  var chUrl=c.handle?'https://www.youtube.com'+c.handle:'https://www.youtube.com/channel/'+c.id;
+  var stUrl='https://studio.youtube.com/channel/'+encodeURIComponent(c.id)+'/analytics';
+  h+='<div class="chead">'+avatar(c,'l')+'<div class="chi"><h1>'+esc(c.nome||c.id)+'</h1><div class="mut">'+esc(c.handle||'')+' · '+fmtFull(s.nv)+' vídeos · último upload '+daysAgoTxt(s.last)+'</div>'+
+    '<div class="links"><a href="'+esc(chUrl)+'" target="_blank" rel="noopener">▶ YouTube</a><a href="'+esc(stUrl)+'" target="_blank" rel="noopener">📊 Studio</a><a href="javascript:void 0" class="rmch" data-rmch="'+esc(c.id)+'" data-nome="'+esc(c.nome||c.id)+'">✕ Remover</a></div></div>'+
+    '<div class="cins"><span>Inscritos</span><b title="'+(s.ins==null?'inscritos ocultos':fmtFull(s.ins))+'">'+fmt(s.ins)+'</b><em>'+dsub(delta(c.id,'inscritos',DAY),'24h')+'</em></div></div>';
+  h+=secNav();
+  if(c.erro)h+='<div class="warn">Erro na coleta deste canal: '+esc(c.erro)+'</div>';
+  if(!vs.length){h+='<div class="card"><div class="empty">Nenhum vídeo coletado para este canal'+(c.erro?' (houve erro na coleta)':'')+'.</div></div>';return h;}
+  var lista=sortedByPub(vs),selId=state.sel[c.id],cur=null;lista.forEach(function(v){if(v.id===selId)cur=v;});if(!cur)cur=lista[0];
+  h+=hero(cur,c,s,'c');
+  h+=vstrip(lista.map(function(v){return {v:v,c:c};}),c.id,cur.id,'🎞 Vídeos postados');
+  var vpd=meanOf(vs.map(vViewsPerDay));
+  h+='<div class="card" id="sec-analise"><h2>📊 Análise do canal</h2>'+kpiBlock('kpis-c',[
+    kpi('Views',fmt(s.vt),dsub(delta(c.id,'views',DAY),'24h'),null,fmtFull(s.vt)),
+    kpi('Curtidas',fmt(s.lt),fmtPct(s.likepct,2)+' das views',null,fmtFull(s.lt)),
+    kpi('Comentários',fmt(s.com),dsub(delta(c.id,'comentarios',DAY),'24h'),null,fmtFull(s.com)),
+    kpi('Mediana/vídeo',fmt(s.med),'média '+fmt(s.media))],[
+    kpi('Vídeos',fmtFull(s.nv),s.nL+' longos · '+s.nS+' shorts'),
+    kpi('Views/dia (média)',fmtD(vpd),'média dos vídeos'),
+    kpiDelta('Δ inscritos 7d',delta(c.id,'inscritos',7*DAY)),kpiDelta('Δ views 7d',delta(c.id,'views',7*DAY)),
+    kpi('Coment./mil views',s.vt>0&&isn(s.com)?nf1.format(s.com/s.vt*1000):'—','conversa'),
+    kpi('Views / inscrito',(s.ins>0&&s.vt!=null)?nf1.format(s.vt/s.ins):'—',s.ins==null?'inscritos ocultos':'')])+'</div>';
+
+  var dd=dStats(dailyOf(c.id,'views'));
+  h+=fold('diario','📅 Views por dia',(isn(dd.ontem)?'ontem <b>'+fmt(dd.ontem)+'</b> · ':'')+(isn(dd.m7)?'média 7d '+fmt(dd.m7):'sem dias fechados ainda')+(isn(dd.tend)?' · <span class="'+dcls(dd.tend)+'">'+(dd.tend>=0?'▲':'▼')+fmtPct(Math.abs(dd.tend),0)+'</span>':''),function(){return secDiario(c);});
+  var D=diag(c,s),pior=D.areas.slice().sort(function(a,b){return a.nota-b.nota;})[0];
+  h+=fold('diag','🩺 Diagnóstico',(isn(D.nota)?'<span class="nota s '+notaCls(D.nota)+'">'+nf1.format(D.nota)+'</span> ':'')+(pior?'gargalo: <b>'+pior.area+'</b>':txtResumo(D.acoes[0],60)),function(){return secDiag(c,s);});
+  var nk=concDe(c.id).length;
+  h+=fold('conc','🥊 Concorrência',nk?'<b>'+nk+'</b> concorrente(s) monitorados':'nenhum concorrente ainda',function(){return secConc(c,s);});
+  var Do=(EX().dobras||{})[c.id],d1=Do&&Do.dobras&&Do.dobras[0];
+  h+=fold('dobra','🔀 Dobra de nichos',d1?'próxima ideia: <b>'+txtResumo(d1.ideia||'',60)+'</b>':'ainda não gerada',function(){return secDobra(c);});
+  var ord=vs.slice().sort(function(a,b){var x=pubT(a),y=pubT(b);if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return x-y;});
+  h+=fold('barras','📊 Views por vídeo','mediana <b>'+fmt(s.med)+'</b> · melhor '+fmt(Math.max.apply(null,vs.map(function(v){return v.views||0;}))),function(){
+    post.push(function(){var e=document.getElementById('chB');if(e)barChart(e,ord,s.med);});
+    return '<div class="note" style="margin:0 0 8px">em ordem de publicação · <span style="color:#2ecc71">■</span> melhor · <span style="color:#a65a60">■</span> abaixo da mediana</div><div class="chart" id="chB"></div>';});
+  h+=fold('evolc','📈 Evolução do canal','Δ views 7d <b>'+fmtDelta(delta(c.id,'views',7*DAY))+'</b>',function(){
+    post.push(function(){var e=document.getElementById('chC');if(e){lineChart(e,[{name:state.metric==='views'?'Views':'Inscritos',color:col,pts:series(c.id,state.metric)}]);document.getElementById('chCn').textContent=histNote();}});
+    return chartCard('Evolução do canal','chC',[],true);});
+  var ins=insights(c,s);
+  h+=fold('insights','💡 Insights automáticos',txtResumo(ins[1]||ins[0]||'',90),function(){
+    return '<ul class="ins">'+ins.map(function(t){return '<li>'+t+'</li>';}).join('')+'</ul><div class="note" style="margin-top:10px">Público (idade, país, retenção, tráfego) só existe no Studio com login do dono — <a href="'+esc(stUrl)+'" target="_blank" rel="noopener" style="color:var(--acc)">abrir Analytics no Studio</a>.</div>';});
+  h+=fold('tabela','📋 Tabela de todos os vídeos','<b>'+vs.length+'</b> vídeos · ordenar, Δ24h, apagar',function(){return tabelaVideos(c,s,vs,col);});
+  return h;
+}
+function tabelaVideos(c,s,vs,col){
+  var G={titulo:function(r){return String(r.v.titulo||'').toLowerCase();},tipo:function(r){return r.v.short?1:0;},dur:function(r){return r.v.duracao;},pub:function(r){return pubT(r.v);},views:function(r){return r.v.views;},likes:function(r){return r.v.likes;},com:function(r){return r.v.comentarios;},likepct:function(r){return r.lp;},vpd:function(r){return r.vpd;},d24:function(r){return r.d24;},perf:function(r){return r.perf;}};
+  var rows=vs.map(function(v){return {v:v,lp:(isn(v.likes)&&v.views>0)?v.likes/v.views*100:null,vpd:vViewsPerDay(v),d24:vDelta24(v),perf:(s.med>0&&isn(v.views))?v.views/s.med:null};});
+  rows=sortRows(rows,state.sortVid,G);
+  var h='<div class="note" style="margin:0 0 8px">Clique numa linha para ver a evolução de views.</div><div class="tw"><table class="stk"><thead><tr><th class="t">Thumb</th>'+
+    th('v','titulo','Título','t')+th('v','tipo','Tipo')+th('v','pub','Publicado')+th('v','views','Views')+th('v','likes','Curtidas')+th('v','com','Coment.')+th('v','likepct','Like %')+th('v','vpd','Views/dia')+th('v','d24','Δ 24h')+th('v','perf','vs mediana')+'<th></th></tr></thead><tbody>';
+  rows.forEach(function(r){
+    var v=r.v,p=pubT(v),perfCls=r.perf==null?'mut':r.perf>=1?'pos':'neg';
+    h+='<tr class="vr" data-v="'+esc(v.id)+'"><td class="t vthumb"><img class="thumb" loading="lazy" src="'+thumbUrl(v.id)+'" alt="" onerror="this.style.visibility=\'hidden\'"></td>'+
+      '<td class="t ttl">'+vlink(v)+'</td><td><span class="badge'+(v.short?' sh':'')+'">'+(v.short?'Short':fDur(v.duracao))+'</span></td>'+
+      '<td class="full">'+(p==null?'—':fDate(p)+' <span class="mut">('+daysAgoTxt(p)+')</span>')+'</td><td title="'+fmtFull(v.views)+'"><b>'+fmt(v.views)+'</b></td><td>'+fmt(v.likes)+'</td><td>'+fmt(v.comentarios)+'</td><td>'+fmtPct(r.lp,2)+'</td><td>'+fmtD(r.vpd)+'</td>'+
+      '<td class="'+dcls(r.d24)+'">'+(r.d24==null?'—':fmtDelta(r.d24))+'</td><td class="'+perfCls+'"><b>'+(r.perf==null?'—':nf1.format(r.perf)+'×')+'</b></td><td><a href="javascript:void 0" class="delv" title="Apagar do painel (vídeo que saiu do ar)" data-delv="'+esc(v.id)+'">🗑</a></td></tr>';
+    if(state.open[v.id]){
+      h+='<tr class="exp"><td colspan="12" style="text-align:left"><div class="chart" id="sp-'+esc(v.id)+'"></div><div class="note" id="sp-'+esc(v.id)+'n"></div></td></tr>';
+      post.push(function(){var host=document.getElementById('sp-'+v.id);if(!host)return;
+        var pts=(v.serie||[]).map(function(x){return [ts(x[0]),x[1]];}).filter(function(x){return x[0]!=null&&isn(x[1]);});
+        lineChart(host,[{name:'Views',color:col,pts:pts}],{h:170});
+        if(pts.length<2)document.getElementById('sp-'+v.id+'n').textContent='Só '+pts.length+' coleta(s) deste vídeo até agora.';});
+    }
+  });
+  return h+'</tbody></table></div>';
 }
 
 /* ---------- render ---------- */
@@ -870,7 +970,9 @@ document.addEventListener('click',function(e){
   var t=e.target;if(!t.closest)return;
   var m=t.closest('[data-metric]');if(m){state.metric=m.getAttribute('data-metric');render();return;}
   var dm=t.closest('[data-dm]');if(dm){state.dmetric=dm.getAttribute('data-dm');render();return;}
-  var go=t.closest('[data-goto]');if(go){var el=document.getElementById(go.getAttribute('data-goto'));if(el)el.scrollIntoView({behavior:'smooth',block:'start'});return;}
+  var fo=t.closest('[data-fold]');if(fo){var fk=fo.getAttribute('data-fold');if(state.fold[fk])delete state.fold[fk];else state.fold[fk]=1;LSset('painel_fold',state.fold);render();return;}
+  var pk=t.closest('[data-pick]');if(pk){var pp=pk.getAttribute('data-pick').split('|');if(pp[0]==='geral')state.sel.geral={c:pp[1],v:pp[2]};else state.sel[pp[1]]=pp[2];render();var he=document.getElementById('sec-hero');if(he)he.scrollIntoView({behavior:'smooth',block:'start'});return;}
+  var go=t.closest('[data-goto]');if(go){var gid=go.getAttribute('data-goto');if(gid.indexOf('sec-f-')===0&&!state.fold[gid.slice(6)]){state.fold[gid.slice(6)]=1;LSset('painel_fold',state.fold);render();}var el=document.getElementById(gid);if(el)el.scrollIntoView({behavior:'smooth',block:'start'});return;}
   var cp=t.closest('[data-copy]');if(cp){var tx=cp.getAttribute('data-copy');try{navigator.clipboard.writeText(tx);}catch(e){}cp.classList.add('ok');setTimeout(function(){cp.classList.remove('ok');},900);return;}
   var db=t.closest('[data-dobra]');if(db){db.disabled=true;db.textContent='⏳ Gerando… (~1 min)';
     fetch('/api/dobras/gerar?id='+encodeURIComponent(db.getAttribute('data-dobra'))).then(function(r){return r.json();}).then(function(j){if(j.erro_msg)alert(j.erro_msg);else window.EXTRAS=j;render();}).catch(function(){alert('App offline.');render();});return;}
@@ -942,6 +1044,95 @@ tr.me td{background:#1d1a24;font-weight:600}
 .chm[hidden]{display:none}
 .chm-box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;width:min(460px,100%)}
 .chm input{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+
+/* ===== UI v3 (22/12/2026) ===== */
+:root{--bg:#0b0b0f;--card:#141419;--card2:#1b1b22;--line:#25252e;--tx:#ededf2;--mut:#8d8d9b;--acc:#ff3b47;--r:18px}
+body{background:radial-gradient(900px 420px at 0% -8%,#3a121a55 0%,transparent 60%),radial-gradient(700px 380px at 100% 0%,#12233a44 0%,transparent 60%),var(--bg);background-attachment:fixed}
+.wrap{max-width:1280px}
+.card{border-radius:var(--r);border-color:var(--line);background:linear-gradient(180deg,#16161c,#131318);box-shadow:0 1px 0 #ffffff07 inset,0 10px 30px #00000038}
+.card h2 .mut,.card h2>.mut{font-weight:400;font-size:12px}
+.secnav{margin:0 0 14px;gap:6px}
+.secnav a{background:#ffffff06;font-size:12.5px;color:var(--mut)}
+.secnav a:hover{color:var(--tx)}
+/* cabeçalho do canal */
+.chead{display:flex;align-items:center;gap:16px;margin:4px 0 14px;flex-wrap:wrap}
+.chead .chi{flex:1;min-width:200px}
+.chead h1{margin:0;font-size:24px;letter-spacing:-.02em}
+.chead .links{margin-top:8px}.chead .links a{font-size:12.5px;padding:4px 10px}
+.cins{text-align:right;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 16px}
+.cins span{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
+.cins b{font-size:28px;letter-spacing:-.02em;display:block;line-height:1.15}.cins em{font-style:normal;font-size:12px;color:var(--mut);white-space:nowrap}
+/* vídeo em destaque */
+.herocard{padding:16px}
+.hero{display:grid;grid-template-columns:minmax(260px,420px) 1fr;gap:20px;align-items:center}
+.hthumb{position:relative;display:block;border-radius:14px;overflow:hidden;aspect-ratio:16/9;background:var(--card2)}
+.hthumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}
+.hthumb:hover img{transform:scale(1.03)}
+.hthumb .play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:30px;color:#fff;opacity:0;background:#0006;transition:opacity .2s}
+.hthumb:hover .play{opacity:1}
+.vbadge{position:absolute;right:6px;bottom:6px;background:#000c;color:#fff;font-size:11px;font-weight:600;padding:2px 6px;border-radius:5px}
+.hk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--mut);font-size:12.5px}
+.hch{display:inline-flex;align-items:center;gap:6px;color:var(--tx);font-weight:600}
+.dotsep{width:3px;height:3px;border-radius:50%;background:var(--mut)}
+.htitle{margin:6px 0 14px;font-size:20px;line-height:1.3;letter-spacing:-.01em;font-weight:700}
+.htitle a:hover{color:var(--acc)}
+.hstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.st{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column}
+.st .sl{font-size:12px;color:var(--mut)}.st b{font-size:26px;letter-spacing:-.02em;line-height:1.2}.st .ss{font-size:11.5px;color:var(--mut)}
+.hpills{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.pill{font-size:12px;padding:3px 10px;border-radius:999px;background:#ffffff0a;border:1px solid var(--line);color:var(--tx)}
+.pill.pos{color:var(--ok);border-color:#1d5c37;background:#2ecc710f}.pill.neg{color:#ff8a8a;border-color:#5a2a2a;background:#ff5d5d0d}
+.hexp,.more{background:transparent;border:1px solid var(--line);color:var(--tx);font-size:13px;border-radius:10px}
+.hexp:hover,.more:hover{border-color:var(--acc);color:#fff}
+.hexp i,.fx i{font-style:normal;display:inline-block;transition:transform .2s}
+.more{display:block;margin:12px auto 0;padding:7px 16px;color:var(--mut)}
+.hmore{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.hmore h4{margin:18px 0 8px;font-size:13.5px;font-weight:650}
+.mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.mk{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;min-width:0}
+.mk span{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}.mk b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mk em{font-style:normal;font-size:11px;color:var(--mut)}
+/* grade de vídeos */
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.vc{display:flex;flex-direction:column;background:var(--card2);border:1px solid var(--line);border-radius:12px;overflow:hidden;transition:border-color .15s,transform .15s}
+.vc:hover{border-color:#44444f;transform:translateY(-2px);color:inherit}
+.vc.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.vt{position:relative;aspect-ratio:16/9;background:#0e0e12;display:block}
+.vt img{width:100%;height:100%;object-fit:cover;display:block}
+.vnew{position:absolute;left:6px;top:6px;background:var(--acc);color:#fff;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:5px;text-transform:uppercase}
+.vi{display:flex;flex-direction:column;gap:4px;padding:9px 11px 11px}
+.vtt{font-size:13px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.6em}
+.vm{font-size:11.5px;color:var(--mut);display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vs{display:flex;gap:10px;font-size:12px;color:var(--tx);font-variant-numeric:tabular-nums}
+.vs span{white-space:nowrap}
+/* métricas */
+.kmain{margin-bottom:0}.kextra{margin:10px 0 0}
+#sec-analise .more{margin-top:10px}
+/* blocos recolhíveis */
+.fold{background:linear-gradient(180deg,#16161c,#131318);border:1px solid var(--line);border-radius:var(--r);margin-bottom:10px;overflow:hidden;box-shadow:0 1px 0 #ffffff07 inset}
+.fold.open{margin-bottom:14px}
+.fh{width:100%;display:flex;align-items:center;gap:14px;background:transparent;border:0;border-radius:0;padding:14px 18px;text-align:left;min-height:54px;color:var(--tx)}
+.fh:hover{background:#ffffff05}
+.fh:active{transform:none}
+.ft{font-weight:650;font-size:14.5px;white-space:nowrap}
+.fr{flex:1;color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.fr b{color:var(--tx);font-weight:600}
+.fx{font-size:12px;color:var(--mut);display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.fold.open .fx i{transform:rotate(180deg)}
+.fold.open>.fh{border-bottom:1px solid var(--line)}
+.fb{padding:16px 18px}
+.fb>.card{background:transparent;border:0;box-shadow:none;padding:0;margin:0 0 18px}
+.fb>.card:last-child{margin-bottom:0}
+.fb>.note:first-child{margin-top:-4px}
+@media(max-width:900px){.hero{grid-template-columns:1fr}.mini{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){
+  .chead{gap:12px}.chead h1{font-size:19px}.cins{text-align:left;width:100%;display:flex;align-items:baseline;gap:10px}.cins em{flex:none;white-space:nowrap}.cins b{font-size:22px}
+  .herocard{padding:12px}.hero{gap:12px}.htitle{font-size:16.5px;margin:4px 0 10px}
+  .hstats{gap:6px}.st{padding:8px 10px}.st b{font-size:19px}.st .ss{font-size:10.5px}
+  .vgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .vi{padding:7px 8px 9px}.vtt{font-size:12px}.vs{gap:6px;font-size:11px;flex-wrap:wrap}
+  .fh{padding:12px 14px;gap:10px;flex-wrap:wrap}.fr{order:3;flex-basis:100%;white-space:normal;font-size:12.5px}.ft{flex:1}
+  .fb{padding:12px}
+}
 </style>
 <script>
 (function(){

@@ -71,6 +71,18 @@ def flat(cid, aba):
     return [{"id": e["id"], "titulo": e.get("title"), "views": e.get("view_count"),
              "duracao": e.get("duration"), "short": aba == "shorts"} for e in (d.get("entries") or []) if e and e.get("id")]
 
+def comentarios(vid):
+    """Nº de comentários lido da página do vídeo (painel 'Comments' -> contextualInfo). 0 se a seção existe sem número;
+    None se comentários desativados/erro."""
+    try:
+        h = get(f"https://www.youtube.com/watch?v={vid}&hl=en&gl=US")
+    except Exception:
+        return None
+    m = re.search(r'"title":\{"runs":\[\{"text":"Comments"\}\]\},"contextualInfo":\{"runs":\[\{"text":"([\d.,KMB]+)"', h)
+    if m: return num(m.group(1))
+    if '"targetId":"comments-section"' in h or '"panelIdentifier":"engagement-panel-comments-section"' in h: return 0
+    return None
+
 def ultimo(hv):
     s = hv.get("serie") or []
     return s[-1][1] if s else None
@@ -113,7 +125,7 @@ def coletar_canal(cid, hist_videos, completo, pool, ocultos=frozenset()):
         vids[vid] = merged
     for vid, v in vids.items():
         old = hist_videos.get(vid, {})
-        for k in ("publicado", "likes", "duracao"):
+        for k in ("publicado", "likes", "duracao", "comentarios"):
             if v.get(k) is None: v[k] = old.get(k)
         if v.get("views") is None: v["views"] = ultimo(old)
     # some quem saiu do ar (ausente em 2 coletas completas seguidas) e quem o Tony apagou no painel
@@ -124,6 +136,7 @@ def coletar_canal(cid, hist_videos, completo, pool, ocultos=frozenset()):
     c["videos"] = sorted(vids.values(), key=lambda v: v.get("publicado") or "", reverse=True)
     c["views_total"] = sum(v.get("views") or 0 for v in c["videos"])
     c["likes_total"] = sum(v.get("likes") or 0 for v in c["videos"])
+    c["comentarios_total"] = sum(v.get("comentarios") or 0 for v in c["videos"])
     c["n_videos"] = len(c["videos"])
     c["n_shorts"] = sum(1 for v in c["videos"] if v.get("short"))
     return c
@@ -140,7 +153,7 @@ def atualizar_diario(hist, snaps):
     for s in snaps:
         dia = dia_brt(s["t"])
         for cid, v in (s.get("canais") or {}).items():
-            d.setdefault(dia, {})[cid] = {k: v.get(k) for k in ("views", "inscritos", "videos")}
+            d.setdefault(dia, {})[cid] = {k: v.get(k) for k in ("views", "inscritos", "videos", "comentarios")}
     for k in sorted(d)[:-400]: del d[k]
 
 # ---------- concorrentes ----------
@@ -284,6 +297,14 @@ def run(modo="completo"):
         with ThreadPoolExecutor(16) as pool, ThreadPoolExecutor(len(ids) or 1) as cpool:
             ocultos = ler_ocultos()
             canais = list(cpool.map(lambda i: coletar_canal(i, hist["videos"], completo, pool, ocultos), ids))
+            # comentários: completo = todos os vídeos; rápido = só os das últimas 48 h
+            lim48 = (now - timedelta(hours=48)).isoformat(timespec="seconds")
+            alvo_c = [v for c in canais for v in c["videos"]
+                      if completo or (v.get("publicado") or "") >= lim48]
+            for v, n in zip(alvo_c, pool.map(lambda v: comentarios(v["id"]), alvo_c)):
+                if n is not None: v["comentarios"] = n
+            for c in canais:
+                c["comentarios_total"] = sum(v.get("comentarios") or 0 for v in c["videos"])
         for c in canais:
             vistos, lista_ok = c.pop("_vistos", set()), c.pop("_lista_ok", False)
             for vid, hv in hist["videos"].items():
@@ -297,12 +318,17 @@ def run(modo="completo"):
             for v in c["videos"]:
                 hv = hist["videos"].setdefault(v["id"], {"canal": c["id"], "serie": []})
                 hv["canal"] = c["id"]
-                hv.update({k: v.get(k) for k in ("titulo", "publicado", "likes", "duracao", "short") if v.get(k) is not None})
+                hv.update({k: v.get(k) for k in ("titulo", "publicado", "likes", "duracao", "short", "comentarios") if v.get(k) is not None})
+                if "vdia" not in hv:  # 1ª vez: reconstrói views por dia a partir da série antiga
+                    hv["vdia"] = {}
+                    for t, x in hv["serie"]: hv["vdia"][dia_brt(t)] = x
                 if v.get("views") is not None:
+                    hv["vdia"][dia_brt(now)] = v["views"]
                     hv["serie"].append([agora, v["views"]])
                     hv["serie"] = afinar(hv["serie"], now)[-400:]
         hist["snapshots"].append({"t": agora, "modo": modo, "canais": {c["id"]: {"inscritos": c.get("inscritos"),
-                                  "views": c["views_total"], "videos": c["n_videos"], "likes": c["likes_total"]} for c in canais}})
+                                  "views": c["views_total"], "videos": c["n_videos"], "likes": c["likes_total"],
+                                  "comentarios": c.get("comentarios_total")} for c in canais}})
         hist["snapshots"] = afinar(hist["snapshots"], now, chave=lambda s: s["t"])
         if completo: hist["ultimo_completo"] = agora
         # views/inscritos por dia (Brasília); 1ª vez reconstrói a partir dos snapshots antigos
@@ -335,7 +361,9 @@ def run(modo="completo"):
         gravar(HIST_FILE, json.dumps(hist, ensure_ascii=False), backup=True)
         for c in canais:
             for v in c["videos"]:
-                v["serie"] = hist["videos"].get(v["id"], {}).get("serie", [])[-60:]
+                hv = hist["videos"].get(v["id"], {})
+                v["serie"] = hv.get("serie", [])[-60:]
+                v["vdia"] = hv.get("vdia", {})
         dias = sorted(hist.get("diario", {}))[-120:]
         conc = []
         for b in sorted({b for _, b in pares}):
